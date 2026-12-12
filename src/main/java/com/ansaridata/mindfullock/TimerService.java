@@ -34,9 +34,14 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 public class TimerService extends Service {
+    public static final String ACTION_REFRESH_STYLE = "com.ansaridata.mindfullock.REFRESH_STYLE";
     private static final String CHANNEL_ID = "mindful_lock_channel";
     private static final int NOTIF_ID = 101;
 
@@ -51,11 +56,11 @@ public class TimerService extends Service {
 
     private boolean sessionActive = false;
     private boolean promptShownThisSession = false;
-    private boolean countdownActive = false;
+    private boolean limitActive = false;
     private boolean timeUpActive = false;
 
     private long sessionStartMs = 0L;
-    private long countdownEndMs = 0L;
+    private long limitEndMs = 0L;
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
@@ -78,17 +83,20 @@ public class TimerService extends Service {
             long now = SystemClock.elapsedRealtime();
             int elapsedSec = (int) ((now - sessionStartMs) / 1000L);
             int promptDelaySec = prefs.getInt("prompt_delay_sec", 60);
+            boolean countUpMode = prefs.getBoolean("count_up_mode", true);
 
-            if (countdownActive) {
-                long remMs = countdownEndMs - now;
+            if (limitActive) {
+                long remMs = limitEndMs - now;
                 if (remMs <= 0) {
                     triggerTimeUp();
                     return;
                 }
                 int remSec = (int) Math.ceil(remMs / 1000.0);
-                updateBubbleText(formatMinSec(remSec), remSec <= 30 ? "#D97706" : "#CC1E3A");
+                String displayTime = countUpMode ? formatMinSec(elapsedSec) : formatMinSec(remSec);
+                boolean nearEnd = remSec <= 30;
+                applyBubbleAppearance(displayTime, nearEnd);
             } else if (!timeUpActive) {
-                updateBubbleText(formatMinSec(elapsedSec), "#CC1E3A");
+                applyBubbleAppearance(formatMinSec(elapsedSec), false);
                 if (!promptShownThisSession && elapsedSec >= promptDelaySec) {
                     promptShownThisSession = true;
                     showPromptOverlay();
@@ -103,12 +111,14 @@ public class TimerService extends Service {
         @Override
         public void run() {
             if (!timeUpActive || !sessionActive) return;
-            try {
-                Intent home = new Intent(Intent.ACTION_MAIN);
-                home.addCategory(Intent.CATEGORY_HOME);
-                home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(home);
-            } catch (Exception ignored) {}
+            if (prefs.getBoolean("strict_home_loop", true)) {
+                try {
+                    Intent home = new Intent(Intent.ACTION_MAIN);
+                    home.addCategory(Intent.CATEGORY_HOME);
+                    home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(home);
+                } catch (Exception ignored) {}
+            }
             handler.postDelayed(this, 2000L);
         }
     };
@@ -143,6 +153,15 @@ public class TimerService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (intent != null && ACTION_REFRESH_STYLE.equals(intent.getAction())) {
+            if (bubbleView != null && bubbleParams != null) {
+                bubbleParams.x = prefs.getInt("bubble_x", dp(24));
+                bubbleParams.y = prefs.getInt("bubble_y", dp(90));
+                applyBubbleAppearance(bubbleView.getText().toString(), false);
+                try { wm.updateViewLayout(bubbleView, bubbleParams); } catch (Exception ignored) {}
+            }
+            return START_STICKY;
+        }
         if (!sessionActive && isDeviceCurrentlyUnlocked()) {
             startSession();
         }
@@ -157,20 +176,52 @@ public class TimerService extends Service {
         return screenOn && !locked;
     }
 
+    private void recordTodayUnlock() {
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        String savedDate = prefs.getString("stat_date", "");
+        int unlocks = today.equals(savedDate) ? prefs.getInt("stat_unlocks", 0) : 0;
+        int sec = today.equals(savedDate) ? prefs.getInt("stat_seconds", 0) : 0;
+        prefs.edit()
+                .putString("stat_date", today)
+                .putInt("stat_unlocks", unlocks + 1)
+                .putInt("stat_seconds", sec)
+                .apply();
+    }
+
+    private void recordSessionDuration() {
+        if (sessionStartMs <= 0) return;
+        int elapsedSec = (int) ((SystemClock.elapsedRealtime() - sessionStartMs) / 1000L);
+        if (elapsedSec <= 0) return;
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        String savedDate = prefs.getString("stat_date", "");
+        int unlocks = today.equals(savedDate) ? prefs.getInt("stat_unlocks", 1) : 1;
+        int sec = today.equals(savedDate) ? prefs.getInt("stat_seconds", 0) : 0;
+        prefs.edit()
+                .putString("stat_date", today)
+                .putInt("stat_unlocks", unlocks)
+                .putInt("stat_seconds", sec + elapsedSec)
+                .apply();
+    }
+
     private void startSession() {
         if (!prefs.getBoolean("enabled", true) || !Settings.canDrawOverlays(this)) return;
         resetSession();
         sessionActive = true;
         sessionStartMs = SystemClock.elapsedRealtime();
+        recordTodayUnlock();
         showBubbleOverlay();
-        updateNotification("Session active");
+        updateNotification("Session active (Count Up)");
         handler.post(tickRunnable);
     }
 
     private void resetSession() {
+        if (sessionActive) {
+            recordSessionDuration();
+        }
         sessionActive = false;
+        sessionStartMs = 0L;
         promptShownThisSession = false;
-        countdownActive = false;
+        limitActive = false;
         timeUpActive = false;
         handler.removeCallbacks(tickRunnable);
         handler.removeCallbacks(homeLoopRunnable);
@@ -189,10 +240,8 @@ public class TimerService extends Service {
         bubbleView = new TextView(this);
         bubbleView.setText("00:00");
         bubbleView.setTextColor(Color.WHITE);
-        bubbleView.setTextSize(18f);
         bubbleView.setTypeface(Typeface.DEFAULT_BOLD);
-        bubbleView.setPadding(dp(12), dp(6), dp(12), dp(6));
-        bubbleView.setBackground(makeRoundedBg("#CC1E3A", dp(14), "#66FFFFFF"));
+        applyBubbleAppearance("00:00", false);
 
         bubbleParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -247,10 +296,40 @@ public class TimerService extends Service {
         } catch (Exception ignored) {}
     }
 
-    private void updateBubbleText(String text, String hexColor) {
+    private void applyBubbleAppearance(String text, boolean warningState) {
         if (bubbleView == null) return;
+        int sizeSp = prefs.getInt("bubble_size_sp", 18);
+        int opacityPct = prefs.getInt("bubble_opacity", 80);
+        String baseRgb = warningState ? "D97706" : prefs.getString("bubble_color_rgb", "CC1E3A");
+
+        int alphaInt = Math.max(25, Math.min(255, Math.round((opacityPct / 100f) * 255f)));
+        String alphaHex = String.format(Locale.US, "%02X", alphaInt);
+        String fillHex = "#" + alphaHex + baseRgb;
+
+        int padH = dp(Math.max(8, Math.round(sizeSp * 0.65f)));
+        int padV = dp(Math.max(4, Math.round(sizeSp * 0.35f)));
+        int radius = dp(Math.max(10, Math.round(sizeSp * 0.78f)));
+
         bubbleView.setText(text);
-        bubbleView.setBackground(makeRoundedBg(hexColor, dp(14), "#66FFFFFF"));
+        bubbleView.setTextSize((float) sizeSp);
+        bubbleView.setPadding(padH, padV, padH, padV);
+        bubbleView.setBackground(makeRoundedBg(fillHex, radius, "#66FFFFFF"));
+    }
+
+    private int[] getCustomPresets() {
+        String raw = prefs.getString("preset_mins", "2, 5, 10, 15, 30");
+        List<Integer> list = new ArrayList<>();
+        for (String part : raw.split(",")) {
+            try {
+                int v = Integer.parseInt(part.trim());
+                if (v >= 1 && v <= 240) list.add(v);
+            } catch (Exception ignored) {}
+            if (list.size() == 5) break;
+        }
+        if (list.isEmpty()) return new int[]{2, 5, 10, 15, 30};
+        int[] arr = new int[list.size()];
+        for (int i = 0; i < list.size(); i++) arr[i] = list.get(i);
+        return arr;
     }
 
     private void showPromptOverlay() {
@@ -268,7 +347,6 @@ public class TimerService extends Service {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(title);
 
-        // Quick Preset Row
         LinearLayout presetsRow = new LinearLayout(this);
         presetsRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
@@ -276,8 +354,7 @@ public class TimerService extends Service {
         rowLp.topMargin = dp(12);
         presetsRow.setLayoutParams(rowLp);
 
-        int[] presets = {2, 5, 10, 15, 30};
-        for (int min : presets) {
+        for (int min : getCustomPresets()) {
             Button chip = new Button(this);
             chip.setText(min + "m");
             chip.setTextColor(Color.WHITE);
@@ -288,12 +365,11 @@ public class TimerService extends Service {
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(38), 1f);
             clp.setMargins(dp(3), 0, dp(3), 0);
             chip.setLayoutParams(clp);
-            chip.setOnClickListener(v -> startCountdownMinutes(min));
+            chip.setOnClickListener(v -> startLimitMinutes(min));
             presetsRow.addView(chip);
         }
         card.addView(presetsRow);
 
-        // Custom Input + Start / Skip Row
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -329,7 +405,7 @@ public class TimerService extends Service {
             int mins = 5;
             try { mins = Integer.parseInt(raw); } catch (Exception ignored) {}
             if (mins < 1) mins = 1;
-            startCountdownMinutes(mins);
+            startLimitMinutes(mins);
         });
         inputRow.addView(startBtn);
 
@@ -368,17 +444,17 @@ public class TimerService extends Service {
         } catch (Exception ignored) {}
     }
 
-    private void startCountdownMinutes(int minutes) {
+    private void startLimitMinutes(int minutes) {
         removeViewSafe(promptView);
         promptView = null;
-        countdownActive = true;
+        limitActive = true;
         timeUpActive = false;
-        countdownEndMs = SystemClock.elapsedRealtime() + (minutes * 60_000L);
-        updateNotification("Timer running: " + minutes + " min");
+        limitEndMs = SystemClock.elapsedRealtime() + (minutes * 60_000L);
+        updateNotification("Limit set: +" + minutes + " min (Count Up)");
     }
 
     private void triggerTimeUp() {
-        countdownActive = false;
+        limitActive = false;
         timeUpActive = true;
         removeViewSafe(promptView);
         promptView = null;
@@ -422,7 +498,7 @@ public class TimerService extends Service {
         try {
             Vibrator vib = (Vibrator) getSystemService(VIBRATOR_SERVICE);
             if (vib != null) {
-                vib.vibrate(VibrationEffect.createOneShot(350, VibrationEffect.DEFAULT_AMPLITUDE));
+                vib.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE));
             }
         } catch (Exception ignored) {}
     }
