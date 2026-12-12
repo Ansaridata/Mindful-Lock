@@ -2,6 +2,9 @@ plugins {
     id 'com.android.application' version '8.7.2'
 }
 
+def vCode = project.hasProperty('vCode') ? project.property('vCode').toInteger() : 1
+def vName = project.hasProperty('vName') ? project.property('vName').toString() : "1.0"
+
 android {
     namespace 'com.ansaridata.mindfullock'
     compileSdk 34
@@ -10,8 +13,12 @@ android {
         applicationId "com.ansaridata.mindfullock"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode vCode
+        versionName vName
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     buildTypes {
