@@ -17,6 +17,17 @@ android {
         versionName vName
     }
 
+    signingConfigs {
+        debug {
+            if (file('signing.jks').exists()) {
+                storeFile file('signing.jks')
+                storePassword 'mindfullock'
+                keyAlias 'mindfullock'
+                keyPassword 'mindfullock'
+            }
+        }
+    }
+
     buildFeatures {
         buildConfig true
     }
@@ -24,6 +35,7 @@ android {
     buildTypes {
         debug {
             debuggable false
+            signingConfig signingConfigs.debug
         }
     }
 
