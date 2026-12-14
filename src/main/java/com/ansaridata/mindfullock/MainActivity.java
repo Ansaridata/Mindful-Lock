@@ -56,21 +56,29 @@ public class MainActivity extends Activity {
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
     private TextView statsText;
-    private Button tabSettingsBtn;
+    private Button tabTimerBtn;
     private Button tabLogsBtn;
     private ScrollView mainScroll;
-    private LinearLayout settingsPage;
+    private LinearLayout timerPage;
     private LinearLayout logsPage;
-    private int activeTab = 0; // 0 = Settings, 1 = Logs
+    private int activeTab = 0;
 
+    private TextView statusTitleText;
+    private TextView statusSubText;
     private Button toggleBtn;
     private Button permBtn;
-    private Button skipNoReasonBtn;
-    private Button bubbleReasonBtn;
+
+    private TextView sizeValText;
+    private TextView opacityValText;
+
+    private Button advToggleBtn;
+    private LinearLayout advContainer;
+    private boolean advExpanded = false;
+
     private Button modeBtn;
     private Button timeUpModeBtn;
-    private TextView sizeLabel;
-    private TextView opacityLabel;
+    private Button bubbleReasonBtn;
+    private Button skipNoReasonBtn;
     private EditText reasonsInput;
     private EditText presetsInput;
     private EditText ghTokenInput;
@@ -84,15 +92,15 @@ public class MainActivity extends Activity {
 
     private final Button[] minLogBtns = new Button[4];
     private final int[] minLogValues = {0, 30, 60, 120};
-    private final String[] minLogLabels = {"All (0s)", "30 sec", "1 min", "2 min"};
+    private final String[] minLogLabels = {"0s", "30s", "1m", "2m"};
 
     private final Button[] delayBtns = new Button[4];
     private final int[] delayValues = {0, 60, 120, 300};
-    private final String[] delayLabels = {"Instant", "1 min", "2 min", "5 min"};
+    private final String[] delayLabels = {"0s", "1m", "2m", "5m"};
 
     private final Button[] colorBtns = new Button[4];
     private final String[] colorRgbs = {"CC1E3A", "18181B", "1D4ED8", "15803D"};
-    private final String[] colorNames = {"Red", "Black", "Blue", "Green"};
+    private final String[] colorNames = {"Red", "Dark", "Blue", "Green"};
 
     private final BroadcastReceiver logReceiver = new BroadcastReceiver() {
         @Override
@@ -106,8 +114,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        getWindow().setStatusBarColor(Color.parseColor("#0F0F0F"));
-        getWindow().setNavigationBarColor(Color.parseColor("#0F0F0F"));
+        getWindow().setStatusBarColor(Color.parseColor("#0A0A0C"));
+        getWindow().setNavigationBarColor(Color.parseColor("#0A0A0C"));
 
         prefs = getSharedPreferences("mindful_prefs", MODE_PRIVATE);
 
@@ -123,338 +131,206 @@ public class MainActivity extends Activity {
             registerReceiver(logReceiver, f);
         }
 
-        LinearLayout rootLayout = new LinearLayout(this);
-        rootLayout.setOrientation(LinearLayout.VERTICAL);
-        rootLayout.setBackgroundColor(Color.parseColor("#0F0F0F"));
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#0A0A0C"));
 
-        // Fixed Top Header + Tab Bar
-        LinearLayout topHeader = new LinearLayout(this);
-        topHeader.setOrientation(LinearLayout.VERTICAL);
-        topHeader.setPadding(dp(16), dp(18), dp(16), dp(10));
-        topHeader.setBackgroundColor(Color.parseColor("#0F0F0F"));
+        // Minimal Top Header
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(dp(18), dp(18), dp(18), dp(12));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView heading = new TextView(this);
-        heading.setText("Mindful Lock  v" + BuildConfig.VERSION_NAME);
+        heading.setText("Mindful Lock");
         heading.setTextColor(Color.WHITE);
         heading.setTextSize(21f);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
-        topHeader.addView(heading);
+        heading.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        titleRow.addView(heading);
+
+        TextView verBadge = new TextView(this);
+        verBadge.setText("v" + BuildConfig.VERSION_NAME);
+        verBadge.setTextColor(Color.parseColor("#A1A1AA"));
+        verBadge.setTextSize(11.5f);
+        verBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        verBadge.setBackground(makeBox("#18181C", dp(8)));
+        titleRow.addView(verBadge);
+        header.addView(titleRow);
 
         statsText = new TextView(this);
-        statsText.setTextColor(Color.parseColor("#A1A1AA"));
+        statsText.setTextColor(Color.parseColor("#8E8E93"));
         statsText.setTextSize(12.5f);
-        statsText.setPadding(0, dp(3), 0, dp(10));
-        topHeader.addView(statsText);
+        statsText.setPadding(0, dp(3), 0, dp(12));
+        header.addView(statsText);
 
-        LinearLayout tabBar = new LinearLayout(this);
-        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        // Segmented Pill Tab Bar
+        LinearLayout tabWrap = new LinearLayout(this);
+        tabWrap.setOrientation(LinearLayout.HORIZONTAL);
+        tabWrap.setPadding(dp(4), dp(4), dp(4), dp(4));
+        tabWrap.setBackground(makeBox("#161618", dp(14)));
 
-        tabSettingsBtn = new Button(this);
-        tabSettingsBtn.setText("Settings");
-        tabSettingsBtn.setTextSize(13.5f);
-        tabSettingsBtn.setAllCaps(false);
-        LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        tsLp.setMarginEnd(dp(5));
-        tabSettingsBtn.setLayoutParams(tsLp);
-        tabSettingsBtn.setOnClickListener(v -> switchTab(0));
-        tabBar.addView(tabSettingsBtn);
+        tabTimerBtn = new Button(this);
+        tabTimerBtn.setText("Timer");
+        tabTimerBtn.setTextSize(13f);
+        tabTimerBtn.setAllCaps(false);
+        tabTimerBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(34), 1f));
+        tabTimerBtn.setOnClickListener(v -> switchTab(0));
+        tabWrap.addView(tabTimerBtn);
 
         tabLogsBtn = new Button(this);
         tabLogsBtn.setText("Logs");
-        tabLogsBtn.setTextSize(13.5f);
+        tabLogsBtn.setTextSize(13f);
         tabLogsBtn.setAllCaps(false);
-        LinearLayout.LayoutParams tlLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        tlLp.setMarginStart(dp(5));
-        tabLogsBtn.setLayoutParams(tlLp);
+        tabLogsBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(34), 1f));
         tabLogsBtn.setOnClickListener(v -> switchTab(1));
-        tabBar.addView(tabLogsBtn);
+        tabWrap.addView(tabLogsBtn);
 
-        topHeader.addView(tabBar);
-        rootLayout.addView(topHeader);
+        header.addView(tabWrap);
+        root.addView(header);
 
-        // Scrollable Body holding Settings Tab & Logs Tab
+        // Main Scroll Area
         mainScroll = new ScrollView(this);
         mainScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout scrollInner = new LinearLayout(this);
         scrollInner.setOrientation(LinearLayout.VERTICAL);
-        scrollInner.setPadding(dp(16), dp(4), dp(16), dp(30));
+        scrollInner.setPadding(dp(18), dp(2), dp(18), dp(28));
         mainScroll.addView(scrollInner);
-        rootLayout.addView(mainScroll);
+        root.addView(mainScroll);
 
-        settingsPage = new LinearLayout(this);
-        settingsPage.setOrientation(LinearLayout.VERTICAL);
-        scrollInner.addView(settingsPage);
+        timerPage = new LinearLayout(this);
+        timerPage.setOrientation(LinearLayout.VERTICAL);
+        scrollInner.addView(timerPage);
 
         logsPage = new LinearLayout(this);
         logsPage.setOrientation(LinearLayout.VERTICAL);
         logsPage.setVisibility(View.GONE);
         scrollInner.addView(logsPage);
 
-        buildSettingsTab();
+        buildTimerTab();
         buildLogsTab();
 
-        setContentView(rootLayout);
+        setContentView(root);
         switchTab(0);
         checkForGitHubUpdate(false);
     }
 
-    private void switchTab(int tabIndex) {
-        activeTab = tabIndex;
-        settingsPage.setVisibility(tabIndex == 0 ? View.VISIBLE : View.GONE);
-        logsPage.setVisibility(tabIndex == 1 ? View.VISIBLE : View.GONE);
+    private void switchTab(int idx) {
+        activeTab = idx;
+        timerPage.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        logsPage.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
         mainScroll.scrollTo(0, 0);
         updateTabButtonsStyle();
-        if (tabIndex == 1) {
-            renderLogsSection();
-        }
+        if (idx == 1) renderLogsSection();
     }
 
     private void updateTabButtonsStyle() {
-        int todayValidCnt = getFilteredLogsCount(true);
-        tabSettingsBtn.setText("Settings");
-        tabSettingsBtn.setTextColor(activeTab == 0 ? Color.BLACK : Color.WHITE);
-        tabSettingsBtn.setTypeface(activeTab == 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        tabSettingsBtn.setBackground(makeBox(activeTab == 0 ? "#FFFFFF" : "#27272A", dp(12)));
+        int todayCnt = getFilteredLogsCount(true);
+        tabTimerBtn.setText("Timer");
+        tabTimerBtn.setTextColor(activeTab == 0 ? Color.BLACK : Color.parseColor("#A1A1AA"));
+        tabTimerBtn.setTypeface(activeTab == 0 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tabTimerBtn.setBackground(activeTab == 0 ? makeBox("#FFFFFF", dp(10)) : null);
 
-        tabLogsBtn.setText("Logs (" + todayValidCnt + ")");
-        tabLogsBtn.setTextColor(activeTab == 1 ? Color.BLACK : Color.WHITE);
+        tabLogsBtn.setText(todayCnt > 0 ? "Logs (" + todayCnt + ")" : "Logs");
+        tabLogsBtn.setTextColor(activeTab == 1 ? Color.BLACK : Color.parseColor("#A1A1AA"));
         tabLogsBtn.setTypeface(activeTab == 1 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        tabLogsBtn.setBackground(makeBox(activeTab == 1 ? "#FFFFFF" : "#27272A", dp(12)));
+        tabLogsBtn.setBackground(activeTab == 1 ? makeBox("#FFFFFF", dp(10)) : null);
     }
 
-    private void buildSettingsTab() {
-        // Card 1: Master Switch + Overlay Permission
+    private void buildTimerTab() {
+        // 1. Minimal Status Card
         LinearLayout statusCard = makeCard();
+        LinearLayout statusRow = new LinearLayout(this);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout statusLabels = new LinearLayout(this);
+        statusLabels.setOrientation(LinearLayout.VERTICAL);
+        statusLabels.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        statusTitleText = new TextView(this);
+        statusTitleText.setTextColor(Color.WHITE);
+        statusTitleText.setTextSize(15f);
+        statusTitleText.setTypeface(Typeface.DEFAULT_BOLD);
+        statusLabels.addView(statusTitleText);
+
+        statusSubText = new TextView(this);
+        statusSubText.setTextColor(Color.parseColor("#8E8E93"));
+        statusSubText.setTextSize(12f);
+        statusSubText.setPadding(0, dp(2), 0, 0);
+        statusLabels.addView(statusSubText);
+        statusRow.addView(statusLabels);
+
         toggleBtn = new Button(this);
-        toggleBtn.setTextSize(14.5f);
+        toggleBtn.setTextSize(12.5f);
         toggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
         toggleBtn.setAllCaps(false);
+        toggleBtn.setPadding(dp(14), 0, dp(14), 0);
+        toggleBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)));
         toggleBtn.setOnClickListener(v -> {
             boolean next = !prefs.getBoolean("enabled", true);
             prefs.edit().putBoolean("enabled", next).apply();
             syncServiceState();
             refreshUI();
         });
-        statusCard.addView(toggleBtn);
+        statusRow.addView(toggleBtn);
+        statusCard.addView(statusRow);
 
+        // Shown ONLY when overlay permission is missing
         permBtn = new Button(this);
-        permBtn.setTextSize(13f);
+        permBtn.setText("Allow Display Over Other Apps →");
+        permBtn.setTextColor(Color.WHITE);
+        permBtn.setTextSize(12.5f);
         permBtn.setTypeface(Typeface.DEFAULT_BOLD);
         permBtn.setAllCaps(false);
-        LinearLayout.LayoutParams permLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        permLp.topMargin = dp(8);
-        permBtn.setLayoutParams(permLp);
-        permBtn.setOnClickListener(v -> {
-            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
-        });
+        permBtn.setBackground(makeBox("#E11D48", dp(10)));
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+        pLp.topMargin = dp(12);
+        permBtn.setLayoutParams(pLp);
+        permBtn.setOnClickListener(v -> startActivity(new Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         statusCard.addView(permBtn);
-        settingsPage.addView(statusCard);
+        timerPage.addView(statusCard);
 
-        // Card 2: Log Filter Settings (Stop Short / No Reason Clutter)
-        LinearLayout filterCard = makeCard();
-        filterCard.addView(makeSectionTitle("Log Filter (Chhote Logs Rokein)"));
-
-        TextView minLbl = new TextView(this);
-        minLbl.setText("Kitne seconds se bade sessions hi log me save hon:");
-        minLbl.setTextColor(Color.parseColor("#A1A1AA"));
-        minLbl.setTextSize(12f);
-        minLbl.setPadding(0, dp(6), 0, dp(6));
-        filterCard.addView(minLbl);
-
-        LinearLayout minRow = new LinearLayout(this);
-        minRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < minLogValues.length; i++) {
-            final int sec = minLogValues[i];
-            Button b = new Button(this);
-            b.setText(minLogLabels[i]);
-            b.setTextSize(12f);
-            b.setAllCaps(false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-            lp.setMargins(dp(3), 0, dp(3), 0);
-            b.setLayoutParams(lp);
-            b.setOnClickListener(v -> {
-                prefs.edit().putInt("min_log_sec", sec).apply();
-                refreshUI();
-            });
-            minLogBtns[i] = b;
-            minRow.addView(b);
-        }
-        filterCard.addView(minRow);
-
-        skipNoReasonBtn = new Button(this);
-        skipNoReasonBtn.setTextSize(12.5f);
-        skipNoReasonBtn.setAllCaps(false);
-        LinearLayout.LayoutParams snLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
-        snLp.topMargin = dp(8);
-        skipNoReasonBtn.setLayoutParams(snLp);
-        skipNoReasonBtn.setOnClickListener(v -> {
-            boolean cur = prefs.getBoolean("skip_no_reason_logs", true);
-            prefs.edit().putBoolean("skip_no_reason_logs", !cur).apply();
-            refreshUI();
-        });
-        filterCard.addView(skipNoReasonBtn);
-        settingsPage.addView(filterCard);
-
-        // Card 3: Pre-Written Reasons & Timer Behavior
-        LinearLayout behaviorCard = makeCard();
-        behaviorCard.addView(makeSectionTitle("Pre-Written Reasons & Timer Behavior"));
-
-        bubbleReasonBtn = new Button(this);
-        bubbleReasonBtn.setTextSize(13f);
-        bubbleReasonBtn.setAllCaps(false);
-        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
-        brLp.topMargin = dp(8);
-        bubbleReasonBtn.setLayoutParams(brLp);
-        bubbleReasonBtn.setOnClickListener(v -> {
-            boolean cur = prefs.getBoolean("show_reason_in_bubble", true);
-            prefs.edit().putBoolean("show_reason_in_bubble", !cur).apply();
-            refreshUI();
-            notifyStyleChanged();
-        });
-        behaviorCard.addView(bubbleReasonBtn);
-
-        TextView rEditLbl = new TextView(this);
-        rEditLbl.setText("Pre-Written Reasons (Format: Reason:DefaultMin):");
-        rEditLbl.setTextColor(Color.parseColor("#A1A1AA"));
-        rEditLbl.setTextSize(12f);
-        rEditLbl.setPadding(0, dp(10), 0, dp(4));
-        behaviorCard.addView(rEditLbl);
-
-        reasonsInput = new EditText(this);
-        reasonsInput.setText(prefs.getString("reason_presets", TimerService.DEFAULT_REASONS));
-        reasonsInput.setTextColor(Color.WHITE);
-        reasonsInput.setTextSize(12.5f);
-        reasonsInput.setPadding(dp(10), dp(8), dp(10), dp(8));
-        reasonsInput.setBackground(makeBox("#27272A", dp(10)));
-        behaviorCard.addView(reasonsInput);
-
-        Button saveReasonsBtn = new Button(this);
-        saveReasonsBtn.setText("Save Reasons");
-        saveReasonsBtn.setTextColor(Color.WHITE);
-        saveReasonsBtn.setTextSize(12.5f);
-        saveReasonsBtn.setAllCaps(false);
-        saveReasonsBtn.setBackground(makeBox("#E11D48", dp(10)));
-        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
-        srLp.topMargin = dp(6);
-        saveReasonsBtn.setLayoutParams(srLp);
-        saveReasonsBtn.setOnClickListener(v -> {
-            String val = reasonsInput.getText().toString().trim();
-            if (val.isEmpty()) val = TimerService.DEFAULT_REASONS;
-            prefs.edit().putString("reason_presets", val).apply();
-            reasonsInput.setText(val);
-            Toast.makeText(this, "Reasons saved", Toast.LENGTH_SHORT).show();
-        });
-        behaviorCard.addView(saveReasonsBtn);
-
-        modeBtn = new Button(this);
-        modeBtn.setTextSize(13f);
-        modeBtn.setAllCaps(false);
-        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
-        mbLp.topMargin = dp(10);
-        modeBtn.setLayoutParams(mbLp);
-        modeBtn.setOnClickListener(v -> {
-            boolean cur = prefs.getBoolean("count_up_mode", true);
-            prefs.edit().putBoolean("count_up_mode", !cur).apply();
-            refreshUI();
-        });
-        behaviorCard.addView(modeBtn);
-
-        timeUpModeBtn = new Button(this);
-        timeUpModeBtn.setTextSize(13f);
-        timeUpModeBtn.setAllCaps(false);
-        LinearLayout.LayoutParams tuLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
-        tuLp.topMargin = dp(8);
-        timeUpModeBtn.setLayoutParams(tuLp);
-        timeUpModeBtn.setOnClickListener(v -> {
-            boolean cur = prefs.getBoolean("strict_home_loop", true);
-            prefs.edit().putBoolean("strict_home_loop", !cur).apply();
-            refreshUI();
-        });
-        behaviorCard.addView(timeUpModeBtn);
-
-        TextView dLbl = new TextView(this);
-        dLbl.setText("Unlock ke Kitni Der Baad Reason & Time Pooche:");
-        dLbl.setTextColor(Color.parseColor("#A1A1AA"));
-        dLbl.setTextSize(12f);
-        dLbl.setPadding(0, dp(10), 0, dp(6));
-        behaviorCard.addView(dLbl);
-
-        LinearLayout chipRow = new LinearLayout(this);
-        chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < delayValues.length; i++) {
-            final int sec = delayValues[i];
-            Button b = new Button(this);
-            b.setText(delayLabels[i]);
-            b.setTextSize(12f);
-            b.setAllCaps(false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
-            lp.setMargins(dp(3), 0, dp(3), 0);
-            b.setLayoutParams(lp);
-            b.setOnClickListener(v -> {
-                prefs.edit().putInt("prompt_delay_sec", sec).apply();
-                refreshUI();
-            });
-            delayBtns[i] = b;
-            chipRow.addView(b);
-        }
-        behaviorCard.addView(chipRow);
-
-        TextView pLbl = new TextView(this);
-        pLbl.setText("Quick Minute Buttons (comma se alag karein):");
-        pLbl.setTextColor(Color.parseColor("#A1A1AA"));
-        pLbl.setTextSize(12f);
-        pLbl.setPadding(0, dp(10), 0, dp(4));
-        behaviorCard.addView(pLbl);
-
-        LinearLayout presetRow = new LinearLayout(this);
-        presetRow.setOrientation(LinearLayout.HORIZONTAL);
-        presetsInput = new EditText(this);
-        presetsInput.setText(prefs.getString("preset_mins", "2, 5, 10, 15, 30"));
-        presetsInput.setTextColor(Color.WHITE);
-        presetsInput.setTextSize(13f);
-        presetsInput.setPadding(dp(10), dp(6), dp(10), dp(6));
-        presetsInput.setBackground(makeBox("#27272A", dp(10)));
-        presetsInput.setLayoutParams(new LinearLayout.LayoutParams(0, dp(38), 1.4f));
-        presetRow.addView(presetsInput);
-
-        Button savePresetBtn = new Button(this);
-        savePresetBtn.setText("Save");
-        savePresetBtn.setTextColor(Color.WHITE);
-        savePresetBtn.setTextSize(12.5f);
-        savePresetBtn.setAllCaps(false);
-        savePresetBtn.setBackground(makeBox("#E11D48", dp(10)));
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, dp(38), 0.6f);
-        spLp.setMarginStart(dp(6));
-        savePresetBtn.setLayoutParams(spLp);
-        savePresetBtn.setOnClickListener(v -> {
-            prefs.edit().putString("preset_mins", presetsInput.getText().toString().trim()).apply();
-            Toast.makeText(this, "Presets saved", Toast.LENGTH_SHORT).show();
-        });
-        presetRow.addView(savePresetBtn);
-        behaviorCard.addView(presetRow);
-        settingsPage.addView(behaviorCard);
-
-        // Card 4: Bubble Size, Opacity & Color
+        // 2. Minimal Floating Bubble Appearance Card
         LinearLayout styleCard = makeCard();
-        styleCard.addView(makeSectionTitle("Timer Size, Opacity & Color"));
+        LinearLayout styleTop = new LinearLayout(this);
+        styleTop.setOrientation(LinearLayout.HORIZONTAL);
+        styleTop.setGravity(Gravity.CENTER_VERTICAL);
 
+        TextView styleTitle = makeSectionTitle("Floating Bubble");
+        styleTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        styleTop.addView(styleTitle);
+
+        Button resetPosBtn = new Button(this);
+        resetPosBtn.setText("Reset Position");
+        resetPosBtn.setTextColor(Color.parseColor("#A1A1AA"));
+        resetPosBtn.setTextSize(11.5f);
+        resetPosBtn.setAllCaps(false);
+        resetPosBtn.setPadding(dp(10), 0, dp(10), 0);
+        resetPosBtn.setBackground(makeBox("#222226", dp(8)));
+        resetPosBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)));
+        resetPosBtn.setOnClickListener(v -> {
+            prefs.edit().putInt("bubble_x", dp(24)).putInt("bubble_y", dp(90)).apply();
+            notifyStyleChanged();
+            Toast.makeText(this, "Position reset", Toast.LENGTH_SHORT).show();
+        });
+        styleTop.addView(resetPosBtn);
+        styleCard.addView(styleTop);
+
+        // Size Row
         int initSize = prefs.getInt("bubble_size_sp", 18);
-        sizeLabel = new TextView(this);
-        sizeLabel.setText("Timer Size: " + initSize + "sp");
-        sizeLabel.setTextColor(Color.parseColor("#D4D4D8"));
-        sizeLabel.setTextSize(12.5f);
-        sizeLabel.setPadding(0, dp(8), 0, dp(4));
-        styleCard.addView(sizeLabel);
+        LinearLayout sizeRow = makeLabelValRow("Size", initSize + "sp");
+        sizeValText = (TextView) sizeRow.getChildAt(1);
+        styleCard.addView(sizeRow);
 
         SeekBar sizeSeek = new SeekBar(this);
         sizeSeek.setMax(24);
@@ -463,7 +339,7 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
                 int sp = p + 12;
-                sizeLabel.setText("Timer Size: " + sp + "sp");
+                sizeValText.setText(sp + "sp");
                 prefs.edit().putInt("bubble_size_sp", sp).apply();
                 notifyStyleChanged();
             }
@@ -472,13 +348,11 @@ public class MainActivity extends Activity {
         });
         styleCard.addView(sizeSeek);
 
+        // Opacity Row
         int initOp = prefs.getInt("bubble_opacity", 80);
-        opacityLabel = new TextView(this);
-        opacityLabel.setText("Background Opacity: " + initOp + "%");
-        opacityLabel.setTextColor(Color.parseColor("#D4D4D8"));
-        opacityLabel.setTextSize(12.5f);
-        opacityLabel.setPadding(0, dp(10), 0, dp(4));
-        styleCard.addView(opacityLabel);
+        LinearLayout opRow = makeLabelValRow("Opacity", initOp + "%");
+        opacityValText = (TextView) opRow.getChildAt(1);
+        styleCard.addView(opRow);
 
         SeekBar opSeek = new SeekBar(this);
         opSeek.setMax(85);
@@ -487,7 +361,7 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
                 int pct = p + 15;
-                opacityLabel.setText("Background Opacity: " + pct + "%");
+                opacityValText.setText(pct + "%");
                 prefs.edit().putInt("bubble_opacity", pct).apply();
                 notifyStyleChanged();
             }
@@ -496,11 +370,12 @@ public class MainActivity extends Activity {
         });
         styleCard.addView(opSeek);
 
+        // Color Pills
         LinearLayout colorRow = new LinearLayout(this);
         colorRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams crLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        crLp.topMargin = dp(10);
+        crLp.topMargin = dp(12);
         colorRow.setLayoutParams(crLp);
 
         for (int i = 0; i < colorRgbs.length; i++) {
@@ -509,7 +384,7 @@ public class MainActivity extends Activity {
             cb.setText(colorNames[i]);
             cb.setTextSize(12f);
             cb.setAllCaps(false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
             lp.setMargins(dp(3), 0, dp(3), 0);
             cb.setLayoutParams(lp);
             cb.setOnClickListener(v -> {
@@ -521,62 +396,240 @@ public class MainActivity extends Activity {
             colorRow.addView(cb);
         }
         styleCard.addView(colorRow);
+        timerPage.addView(styleCard);
 
-        Button resetPosBtn = new Button(this);
-        resetPosBtn.setText("Reset Bubble Position");
-        resetPosBtn.setTextColor(Color.parseColor("#D4D4D8"));
-        resetPosBtn.setTextSize(12f);
-        resetPosBtn.setAllCaps(false);
-        resetPosBtn.setBackground(makeBox("#27272A", dp(10)));
-        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
-        rpLp.topMargin = dp(8);
-        resetPosBtn.setLayoutParams(rpLp);
-        resetPosBtn.setOnClickListener(v -> {
-            prefs.edit().putInt("bubble_x", dp(24)).putInt("bubble_y", dp(90)).apply();
-            notifyStyleChanged();
-            Toast.makeText(this, "Bubble position reset", Toast.LENGTH_SHORT).show();
+        // 3. Collapsible "More Settings" Button
+        advToggleBtn = new Button(this);
+        advToggleBtn.setText("More Settings ▾");
+        advToggleBtn.setTextColor(Color.parseColor("#D4D4D8"));
+        advToggleBtn.setTextSize(13f);
+        advToggleBtn.setAllCaps(false);
+        advToggleBtn.setBackground(makeBox("#161618", dp(14)));
+        LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+        atLp.bottomMargin = dp(12);
+        advToggleBtn.setLayoutParams(atLp);
+        advToggleBtn.setOnClickListener(v -> {
+            advExpanded = !advExpanded;
+            advContainer.setVisibility(advExpanded ? View.VISIBLE : View.GONE);
+            advToggleBtn.setText(advExpanded ? "Less Settings ▴" : "More Settings ▾");
         });
-        styleCard.addView(resetPosBtn);
-        settingsPage.addView(styleCard);
+        timerPage.addView(advToggleBtn);
 
-        // Card 5: GitHub Auto-Update
+        // Hidden Advanced Settings Container
+        advContainer = new LinearLayout(this);
+        advContainer.setOrientation(LinearLayout.VERTICAL);
+        advContainer.setVisibility(View.GONE);
+        timerPage.addView(advContainer);
+
+        // Adv Card A: Behavior & Filters
+        LinearLayout behCard = makeCard();
+        behCard.addView(makeSectionTitle("Behavior & Log Rules"));
+
+        LinearLayout twoCol1 = new LinearLayout(this);
+        twoCol1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tc1 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tc1.topMargin = dp(10);
+        twoCol1.setLayoutParams(tc1);
+
+        modeBtn = new Button(this);
+        modeBtn.setTextSize(12f);
+        modeBtn.setAllCaps(false);
+        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        mbLp.setMarginEnd(dp(4));
+        modeBtn.setLayoutParams(mbLp);
+        modeBtn.setOnClickListener(v -> {
+            prefs.edit().putBoolean("count_up_mode", !prefs.getBoolean("count_up_mode", true)).apply();
+            refreshUI();
+        });
+        twoCol1.addView(modeBtn);
+
+        timeUpModeBtn = new Button(this);
+        timeUpModeBtn.setTextSize(12f);
+        timeUpModeBtn.setAllCaps(false);
+        LinearLayout.LayoutParams tuLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        tuLp.setMarginStart(dp(4));
+        timeUpModeBtn.setLayoutParams(tuLp);
+        timeUpModeBtn.setOnClickListener(v -> {
+            prefs.edit().putBoolean("strict_home_loop", !prefs.getBoolean("strict_home_loop", true)).apply();
+            refreshUI();
+        });
+        twoCol1.addView(timeUpModeBtn);
+        behCard.addView(twoCol1);
+
+        LinearLayout twoCol2 = new LinearLayout(this);
+        twoCol2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tc2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tc2.topMargin = dp(8);
+        twoCol2.setLayoutParams(tc2);
+
+        bubbleReasonBtn = new Button(this);
+        bubbleReasonBtn.setTextSize(12f);
+        bubbleReasonBtn.setAllCaps(false);
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        brLp.setMarginEnd(dp(4));
+        bubbleReasonBtn.setLayoutParams(brLp);
+        bubbleReasonBtn.setOnClickListener(v -> {
+            prefs.edit().putBoolean("show_reason_in_bubble", !prefs.getBoolean("show_reason_in_bubble", true)).apply();
+            refreshUI();
+            notifyStyleChanged();
+        });
+        twoCol2.addView(bubbleReasonBtn);
+
+        skipNoReasonBtn = new Button(this);
+        skipNoReasonBtn.setTextSize(12f);
+        skipNoReasonBtn.setAllCaps(false);
+        LinearLayout.LayoutParams snLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        snLp.setMarginStart(dp(4));
+        skipNoReasonBtn.setLayoutParams(snLp);
+        skipNoReasonBtn.setOnClickListener(v -> {
+            prefs.edit().putBoolean("skip_no_reason_logs", !prefs.getBoolean("skip_no_reason_logs", true)).apply();
+            refreshUI();
+        });
+        twoCol2.addView(skipNoReasonBtn);
+        behCard.addView(twoCol2);
+
+        behCard.addView(makeSmallLabel("Ask Reason After Unlock"));
+        LinearLayout delayRow = new LinearLayout(this);
+        delayRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < delayValues.length; i++) {
+            final int sec = delayValues[i];
+            Button b = new Button(this);
+            b.setText(delayLabels[i]);
+            b.setTextSize(12f);
+            b.setAllCaps(false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            b.setLayoutParams(lp);
+            b.setOnClickListener(v -> {
+                prefs.edit().putInt("prompt_delay_sec", sec).apply();
+                refreshUI();
+            });
+            delayBtns[i] = b;
+            delayRow.addView(b);
+        }
+        behCard.addView(delayRow);
+
+        behCard.addView(makeSmallLabel("Minimum Session Time to Log"));
+        LinearLayout minRow = new LinearLayout(this);
+        minRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < minLogValues.length; i++) {
+            final int sec = minLogValues[i];
+            Button b = new Button(this);
+            b.setText(minLogLabels[i]);
+            b.setTextSize(12f);
+            b.setAllCaps(false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            b.setLayoutParams(lp);
+            b.setOnClickListener(v -> {
+                prefs.edit().putInt("min_log_sec", sec).apply();
+                refreshUI();
+            });
+            minLogBtns[i] = b;
+            minRow.addView(b);
+        }
+        behCard.addView(minRow);
+        advContainer.addView(behCard);
+
+        // Adv Card B: Reasons & Quick Minutes
+        LinearLayout editCard = makeCard();
+        editCard.addView(makeSectionTitle("Reasons & Minute Chips"));
+
+        editCard.addView(makeSmallLabel("Reasons (Name:Min)"));
+        reasonsInput = new EditText(this);
+        reasonsInput.setText(prefs.getString("reason_presets", TimerService.DEFAULT_REASONS));
+        reasonsInput.setTextColor(Color.WHITE);
+        reasonsInput.setTextSize(12.5f);
+        reasonsInput.setPadding(dp(10), dp(8), dp(10), dp(8));
+        reasonsInput.setBackground(makeBox("#222226", dp(10)));
+        editCard.addView(reasonsInput);
+
+        Button saveReasonsBtn = new Button(this);
+        saveReasonsBtn.setText("Save Reasons");
+        saveReasonsBtn.setTextColor(Color.WHITE);
+        saveReasonsBtn.setTextSize(12f);
+        saveReasonsBtn.setAllCaps(false);
+        saveReasonsBtn.setBackground(makeBox("#27272A", dp(10)));
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(34));
+        srLp.topMargin = dp(6);
+        saveReasonsBtn.setLayoutParams(srLp);
+        saveReasonsBtn.setOnClickListener(v -> {
+            String val = reasonsInput.getText().toString().trim();
+            if (val.isEmpty()) val = TimerService.DEFAULT_REASONS;
+            prefs.edit().putString("reason_presets", val).apply();
+            reasonsInput.setText(val);
+            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
+        });
+        editCard.addView(saveReasonsBtn);
+
+        editCard.addView(makeSmallLabel("Quick Minutes"));
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        presetsInput = new EditText(this);
+        presetsInput.setText(prefs.getString("preset_mins", "2, 5, 10, 15, 30"));
+        presetsInput.setTextColor(Color.WHITE);
+        presetsInput.setTextSize(12.5f);
+        presetsInput.setPadding(dp(10), dp(6), dp(10), dp(6));
+        presetsInput.setBackground(makeBox("#222226", dp(10)));
+        presetsInput.setLayoutParams(new LinearLayout.LayoutParams(0, dp(36), 1.5f));
+        presetRow.addView(presetsInput);
+
+        Button savePresetBtn = new Button(this);
+        savePresetBtn.setText("Save");
+        savePresetBtn.setTextColor(Color.WHITE);
+        savePresetBtn.setTextSize(12f);
+        savePresetBtn.setAllCaps(false);
+        savePresetBtn.setBackground(makeBox("#27272A", dp(10)));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, dp(36), 0.5f);
+        spLp.setMarginStart(dp(6));
+        savePresetBtn.setLayoutParams(spLp);
+        savePresetBtn.setOnClickListener(v -> {
+            prefs.edit().putString("preset_mins", presetsInput.getText().toString().trim()).apply();
+            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
+        });
+        presetRow.addView(savePresetBtn);
+        editCard.addView(presetRow);
+        advContainer.addView(editCard);
+
+        // Adv Card C: GitHub Updates
         LinearLayout updCard = makeCard();
-        updCard.addView(makeSectionTitle("GitHub App Updates"));
-
-        TextView updDesc = new TextView(this);
-        updDesc.setText("GitHub par naya update aate hi app khud batayega. Agar repo Private ho toh token daalein (Public ke liye khali chhodein):");
-        updDesc.setTextColor(Color.parseColor("#A1A1AA"));
-        updDesc.setTextSize(12f);
-        updDesc.setPadding(0, dp(4), 0, dp(8));
-        updCard.addView(updDesc);
+        updCard.addView(makeSectionTitle("App Updates"));
 
         LinearLayout tokRow = new LinearLayout(this);
         tokRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = dp(8);
+        tokRow.setLayoutParams(trLp);
+
         ghTokenInput = new EditText(this);
-        ghTokenInput.setHint("GitHub Token (optional)");
+        ghTokenInput.setHint("GitHub Token (private repo only)");
         ghTokenInput.setHintTextColor(Color.parseColor("#71717A"));
         ghTokenInput.setText(prefs.getString("gh_token", ""));
         ghTokenInput.setTextColor(Color.WHITE);
-        ghTokenInput.setTextSize(12.5f);
+        ghTokenInput.setTextSize(12f);
         ghTokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         ghTokenInput.setPadding(dp(10), dp(6), dp(10), dp(6));
-        ghTokenInput.setBackground(makeBox("#27272A", dp(10)));
-        ghTokenInput.setLayoutParams(new LinearLayout.LayoutParams(0, dp(38), 1.4f));
+        ghTokenInput.setBackground(makeBox("#222226", dp(10)));
+        ghTokenInput.setLayoutParams(new LinearLayout.LayoutParams(0, dp(36), 1.5f));
         tokRow.addView(ghTokenInput);
 
         Button saveTokBtn = new Button(this);
         saveTokBtn.setText("Save");
         saveTokBtn.setTextColor(Color.WHITE);
-        saveTokBtn.setTextSize(12.5f);
+        saveTokBtn.setTextSize(12f);
         saveTokBtn.setAllCaps(false);
         saveTokBtn.setBackground(makeBox("#27272A", dp(10)));
-        LinearLayout.LayoutParams tkLp = new LinearLayout.LayoutParams(0, dp(38), 0.6f);
+        LinearLayout.LayoutParams tkLp = new LinearLayout.LayoutParams(0, dp(36), 0.5f);
         tkLp.setMarginStart(dp(6));
         saveTokBtn.setLayoutParams(tkLp);
         saveTokBtn.setOnClickListener(v -> {
             prefs.edit().putString("gh_token", ghTokenInput.getText().toString().trim()).apply();
-            Toast.makeText(this, "Token saved", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
         });
         tokRow.addView(saveTokBtn);
         updCard.addView(tokRow);
@@ -584,117 +637,103 @@ public class MainActivity extends Activity {
         checkUpdBtn = new Button(this);
         checkUpdBtn.setText("Check for Updates");
         checkUpdBtn.setTextColor(Color.WHITE);
-        checkUpdBtn.setTextSize(13f);
+        checkUpdBtn.setTextSize(12.5f);
         checkUpdBtn.setTypeface(Typeface.DEFAULT_BOLD);
         checkUpdBtn.setAllCaps(false);
-        checkUpdBtn.setBackground(makeBox("#2563EB", dp(12)));
+        checkUpdBtn.setBackground(makeBox("#2563EB", dp(10)));
         LinearLayout.LayoutParams cuLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
         cuLp.topMargin = dp(8);
         checkUpdBtn.setLayoutParams(cuLp);
         checkUpdBtn.setOnClickListener(v -> checkForGitHubUpdate(true));
         updCard.addView(checkUpdBtn);
-        settingsPage.addView(updCard);
+        advContainer.addView(updCard);
     }
 
     private void buildLogsTab() {
-        LinearLayout logsCard = makeCard();
-
-        // Action Buttons Row: Export CSV | Clean No-Reason | Clear All
-        LinearLayout actRow = new LinearLayout(this);
-        actRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        Button exportBtn = new Button(this);
-        exportBtn.setText("Export CSV");
-        exportBtn.setTextColor(Color.parseColor("#86EFAC"));
-        exportBtn.setTextSize(11.5f);
-        exportBtn.setAllCaps(false);
-        exportBtn.setBackground(makeBox("#14532D", dp(10)));
-        LinearLayout.LayoutParams exLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
-        exLp.setMarginEnd(dp(4));
-        exportBtn.setLayoutParams(exLp);
-        exportBtn.setOnClickListener(v -> exportLogsToCsv());
-        actRow.addView(exportBtn);
-
-        Button cleanBtn = new Button(this);
-        cleanBtn.setText("Clean No-Reason");
-        cleanBtn.setTextColor(Color.parseColor("#FDE68A"));
-        cleanBtn.setTextSize(11.5f);
-        cleanBtn.setAllCaps(false);
-        cleanBtn.setBackground(makeBox("#78350F", dp(10)));
-        LinearLayout.LayoutParams cnLp = new LinearLayout.LayoutParams(0, dp(34), 1.25f);
-        cnLp.setMargins(dp(3), 0, dp(3), 0);
-        cleanBtn.setLayoutParams(cnLp);
-        cleanBtn.setOnClickListener(v -> cleanNoReasonLogs());
-        actRow.addView(cleanBtn);
-
-        Button clearBtn = new Button(this);
-        clearBtn.setText("Clear All");
-        clearBtn.setTextColor(Color.parseColor("#FCA5A5"));
-        clearBtn.setTextSize(11.5f);
-        clearBtn.setAllCaps(false);
-        clearBtn.setBackground(makeBox("#450A0A", dp(10)));
-        LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(0, dp(34), 0.9f);
-        clLp.setMarginStart(dp(4));
-        clearBtn.setLayoutParams(clLp);
-        clearBtn.setOnClickListener(v -> confirmClearLogs());
-        actRow.addView(clearBtn);
-        logsCard.addView(actRow);
-
+        // Summary Card
+        LinearLayout sumCard = makeCard();
         reasonSummaryText = new TextView(this);
         reasonSummaryText.setTextColor(Color.parseColor("#E4E4E7"));
         reasonSummaryText.setTextSize(12.5f);
-        reasonSummaryText.setPadding(dp(10), dp(9), dp(10), dp(9));
-        reasonSummaryText.setBackground(makeBox("#27272A", dp(10)));
-        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rsLp.topMargin = dp(8);
-        reasonSummaryText.setLayoutParams(rsLp);
-        logsCard.addView(reasonSummaryText);
+        reasonSummaryText.setLineSpacing(dp(3), 1f);
+        sumCard.addView(reasonSummaryText);
+        logsPage.addView(sumCard);
 
-        LinearLayout filterRow = new LinearLayout(this);
-        filterRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams frLp = new LinearLayout.LayoutParams(
+        // Filter & Action Strip
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        frLp.topMargin = dp(8);
-        filterRow.setLayoutParams(frLp);
+        bLp.bottomMargin = dp(10);
+        bar.setLayoutParams(bLp);
 
         filterTodayBtn = new Button(this);
         filterTodayBtn.setText("Today");
         filterTodayBtn.setTextSize(12f);
         filterTodayBtn.setAllCaps(false);
-        LinearLayout.LayoutParams ftLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
-        ftLp.setMarginEnd(dp(4));
+        filterTodayBtn.setPadding(dp(12), 0, dp(12), 0);
+        LinearLayout.LayoutParams ftLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(32));
+        ftLp.setMarginEnd(dp(6));
         filterTodayBtn.setLayoutParams(ftLp);
         filterTodayBtn.setOnClickListener(v -> {
             showOnlyTodayLogs = true;
             renderLogsSection();
         });
-        filterRow.addView(filterTodayBtn);
+        bar.addView(filterTodayBtn);
 
         filterAllBtn = new Button(this);
-        filterAllBtn.setText("All Logs");
+        filterAllBtn.setText("All");
         filterAllBtn.setTextSize(12f);
         filterAllBtn.setAllCaps(false);
-        LinearLayout.LayoutParams faLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
-        faLp.setMarginStart(dp(4));
+        filterAllBtn.setPadding(dp(12), 0, dp(12), 0);
+        LinearLayout.LayoutParams faLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(32));
         filterAllBtn.setLayoutParams(faLp);
         filterAllBtn.setOnClickListener(v -> {
             showOnlyTodayLogs = false;
             renderLogsSection();
         });
-        filterRow.addView(filterAllBtn);
-        logsCard.addView(filterRow);
+        bar.addView(filterAllBtn);
+
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        bar.addView(spacer);
+
+        Button exportBtn = makeMiniActionBtn("CSV", "#86EFAC", "#14532D");
+        exportBtn.setOnClickListener(v -> exportLogsToCsv());
+        bar.addView(exportBtn);
+
+        Button cleanBtn = makeMiniActionBtn("Clean", "#FDE68A", "#78350F");
+        cleanBtn.setOnClickListener(v -> cleanNoReasonLogs());
+        bar.addView(cleanBtn);
+
+        Button clearBtn = makeMiniActionBtn("Clear", "#FCA5A5", "#450A0A");
+        clearBtn.setOnClickListener(v -> confirmClearLogs());
+        bar.addView(clearBtn);
+
+        logsPage.addView(bar);
 
         logsContainer = new LinearLayout(this);
         logsContainer.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lcLp.topMargin = dp(8);
-        logsContainer.setLayoutParams(lcLp);
-        logsCard.addView(logsContainer);
+        logsPage.addView(logsContainer);
+    }
 
-        logsPage.addView(logsCard);
+    private Button makeMiniActionBtn(String label, String fgHex, String bgHex) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextColor(Color.parseColor(fgHex));
+        b.setTextSize(11.5f);
+        b.setAllCaps(false);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setBackground(makeBox(bgHex, dp(8)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
+        lp.setMarginStart(dp(5));
+        b.setLayoutParams(lp);
+        return b;
     }
 
     @Override
@@ -735,9 +774,7 @@ public class MainActivity extends Activity {
             JSONArray arr = new JSONArray(prefs.getString("session_logs_json", "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                if (!onlyToday || today.equals(o.optString("date", ""))) {
-                    count++;
-                }
+                if (!onlyToday || today.equals(o.optString("date", ""))) count++;
             }
         } catch (Exception ignored) {}
         return count;
@@ -748,55 +785,48 @@ public class MainActivity extends Activity {
         boolean sameDay = today.equals(prefs.getString("stat_date", ""));
         int unlocks = sameDay ? prefs.getInt("stat_unlocks", 0) : 0;
         int mins = sameDay ? (prefs.getInt("stat_seconds", 0) / 60) : 0;
-        statsText.setText("Today: " + unlocks + " unlocks • " + mins + " min screen time");
+        statsText.setText("Today: " + unlocks + " unlocks • " + mins + "m screen time");
         updateTabButtonsStyle();
 
         boolean enabled = prefs.getBoolean("enabled", true);
-        toggleBtn.setText(enabled ? "● Service Active (Tap to Pause)" : "○ Service Paused (Tap to Enable)");
-        toggleBtn.setTextColor(Color.WHITE);
-        toggleBtn.setBackground(makeBox(enabled ? "#15803D" : "#3F3F46", dp(12)));
-
         boolean canOverlay = Settings.canDrawOverlays(this);
-        permBtn.setText(canOverlay ? "Overlay Permission Granted ✓" : "Allow Display Over Other Apps →");
-        permBtn.setTextColor(canOverlay ? Color.parseColor("#86EFAC") : Color.WHITE);
-        permBtn.setBackground(makeBox(canOverlay ? "#14532D" : "#E11D48", dp(12)));
 
-        int curMinLog = prefs.getInt("min_log_sec", 60);
-        for (int i = 0; i < minLogValues.length; i++) {
-            boolean sel = minLogValues[i] == curMinLog;
-            minLogBtns[i].setTextColor(sel ? Color.BLACK : Color.WHITE);
-            minLogBtns[i].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            minLogBtns[i].setBackground(makeBox(sel ? "#FFFFFF" : "#27272A", dp(10)));
-        }
+        statusTitleText.setText(enabled ? "Timer Active" : "Timer Paused");
+        statusSubText.setText(!canOverlay ? "Overlay permission required"
+                : enabled ? "Tracking screen sessions" : "Tap button to resume");
 
-        boolean skipNoReason = prefs.getBoolean("skip_no_reason_logs", true);
-        skipNoReasonBtn.setText(skipNoReason
-                ? "'No Reason' Quick Unlocks: Skip (Sirf Reason/Limit Log Honge)"
-                : "'No Reason' Quick Unlocks: Log Everything");
-        skipNoReasonBtn.setTextColor(Color.WHITE);
-        skipNoReasonBtn.setBackground(makeBox("#27272A", dp(10)));
+        toggleBtn.setText(enabled ? "Active" : "Paused");
+        toggleBtn.setTextColor(Color.WHITE);
+        toggleBtn.setBackground(makeBox(enabled ? "#15803D" : "#27272A", dp(10)));
 
-        boolean showReason = prefs.getBoolean("show_reason_in_bubble", true);
-        bubbleReasonBtn.setText(showReason ? "Floating Bubble me Reason: ON (e.g. UPI • 02:15)" : "Floating Bubble me Reason: OFF (Only 02:15)");
-        bubbleReasonBtn.setTextColor(Color.WHITE);
-        bubbleReasonBtn.setBackground(makeBox("#27272A", dp(10)));
+        permBtn.setVisibility(canOverlay ? View.GONE : View.VISIBLE);
 
         boolean countUp = prefs.getBoolean("count_up_mode", true);
-        modeBtn.setText(countUp ? "Timer Mode: Count Up (00:00 → Limit)" : "Timer Mode: Countdown (Limit → 00:00)");
+        modeBtn.setText(countUp ? "Mode: Count Up" : "Mode: Countdown");
         modeBtn.setTextColor(Color.WHITE);
-        modeBtn.setBackground(makeBox("#27272A", dp(10)));
+        modeBtn.setBackground(makeBox("#222226", dp(10)));
 
         boolean strictLoop = prefs.getBoolean("strict_home_loop", true);
-        timeUpModeBtn.setText(strictLoop ? "Time Up: Banner + Home Screen Loop" : "Time Up: Banner + Vibrate Only");
+        timeUpModeBtn.setText(strictLoop ? "Time Up: Home Loop" : "Time Up: Vibrate");
         timeUpModeBtn.setTextColor(Color.WHITE);
-        timeUpModeBtn.setBackground(makeBox("#27272A", dp(10)));
+        timeUpModeBtn.setBackground(makeBox("#222226", dp(10)));
+
+        boolean showReason = prefs.getBoolean("show_reason_in_bubble", true);
+        bubbleReasonBtn.setText(showReason ? "Bubble Reason: ON" : "Bubble Reason: OFF");
+        bubbleReasonBtn.setTextColor(Color.WHITE);
+        bubbleReasonBtn.setBackground(makeBox("#222226", dp(10)));
+
+        boolean skipNoReason = prefs.getBoolean("skip_no_reason_logs", true);
+        skipNoReasonBtn.setText(skipNoReason ? "Skip No-Reason: ON" : "Skip No-Reason: OFF");
+        skipNoReasonBtn.setTextColor(Color.WHITE);
+        skipNoReasonBtn.setBackground(makeBox("#222226", dp(10)));
 
         String curRgb = prefs.getString("bubble_color_rgb", "CC1E3A");
         for (int i = 0; i < colorRgbs.length; i++) {
             boolean sel = colorRgbs[i].equalsIgnoreCase(curRgb);
             colorBtns[i].setTextColor(sel ? Color.BLACK : Color.WHITE);
             colorBtns[i].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            colorBtns[i].setBackground(makeBox(sel ? "#FFFFFF" : "#" + colorRgbs[i], dp(10)));
+            colorBtns[i].setBackground(makeBox(sel ? "#FFFFFF" : "#" + colorRgbs[i], dp(9)));
         }
 
         int curDelay = prefs.getInt("prompt_delay_sec", 60);
@@ -804,18 +834,26 @@ public class MainActivity extends Activity {
             boolean sel = delayValues[i] == curDelay;
             delayBtns[i].setTextColor(sel ? Color.BLACK : Color.WHITE);
             delayBtns[i].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            delayBtns[i].setBackground(makeBox(sel ? "#FFFFFF" : "#27272A", dp(10)));
+            delayBtns[i].setBackground(makeBox(sel ? "#FFFFFF" : "#222226", dp(9)));
+        }
+
+        int curMinLog = prefs.getInt("min_log_sec", 60);
+        for (int i = 0; i < minLogValues.length; i++) {
+            boolean sel = minLogValues[i] == curMinLog;
+            minLogBtns[i].setTextColor(sel ? Color.BLACK : Color.WHITE);
+            minLogBtns[i].setTypeface(sel ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            minLogBtns[i].setBackground(makeBox(sel ? "#FFFFFF" : "#222226", dp(9)));
         }
     }
 
     private void renderLogsSection() {
-        filterTodayBtn.setTextColor(showOnlyTodayLogs ? Color.BLACK : Color.WHITE);
+        filterTodayBtn.setTextColor(showOnlyTodayLogs ? Color.BLACK : Color.parseColor("#A1A1AA"));
         filterTodayBtn.setTypeface(showOnlyTodayLogs ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        filterTodayBtn.setBackground(makeBox(showOnlyTodayLogs ? "#FFFFFF" : "#27272A", dp(10)));
+        filterTodayBtn.setBackground(makeBox(showOnlyTodayLogs ? "#FFFFFF" : "#161618", dp(9)));
 
-        filterAllBtn.setTextColor(!showOnlyTodayLogs ? Color.BLACK : Color.WHITE);
+        filterAllBtn.setTextColor(!showOnlyTodayLogs ? Color.BLACK : Color.parseColor("#A1A1AA"));
         filterAllBtn.setTypeface(!showOnlyTodayLogs ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        filterAllBtn.setBackground(makeBox(!showOnlyTodayLogs ? "#FFFFFF" : "#27272A", dp(10)));
+        filterAllBtn.setBackground(makeBox(!showOnlyTodayLogs ? "#FFFFFF" : "#161618", dp(9)));
 
         logsContainer.removeAllViews();
         String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
@@ -850,28 +888,29 @@ public class MainActivity extends Activity {
             }
 
             if (todaySecByReason.isEmpty()) {
-                reasonSummaryText.setText("Today's Summary: Abhi koi session log nahi hua hai.");
+                reasonSummaryText.setText("No sessions logged today yet.");
             } else {
                 StringBuilder sb = new StringBuilder();
-                sb.append("Today's Breakdown");
+                sb.append("Today");
                 if (limitedCnt > 0) {
-                    sb.append(" (On Time: ").append(onTimeCnt).append("/").append(limitedCnt).append(")");
+                    sb.append(" • On Time: ").append(onTimeCnt).append("/").append(limitedCnt);
                 }
-                sb.append(":\n");
+                sb.append("\n");
                 for (Map.Entry<String, Integer> e : todaySecByReason.entrySet()) {
                     int m = Math.max(1, Math.round(e.getValue() / 60f));
                     int c = todayCntByReason.get(e.getKey());
-                    sb.append("• ").append(e.getKey()).append(": ").append(m).append("m (").append(c).append("x)\n");
+                    sb.append(e.getKey()).append(" — ").append(m).append("m (").append(c).append("x)\n");
                 }
                 reasonSummaryText.setText(sb.toString().trim());
             }
 
             if (visible.isEmpty()) {
                 TextView empty = new TextView(this);
-                empty.setText("Koi log entry nahi mili.");
-                empty.setTextColor(Color.parseColor("#A1A1AA"));
+                empty.setText("No logs found.");
+                empty.setTextColor(Color.parseColor("#71717A"));
                 empty.setTextSize(12.5f);
-                empty.setPadding(0, dp(10), 0, dp(4));
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(0, dp(24), 0, dp(12));
                 logsContainer.addView(empty);
                 return;
             }
@@ -889,11 +928,11 @@ public class MainActivity extends Activity {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(10), dp(8), dp(10), dp(8));
-                row.setBackground(makeBox("#222226", dp(10)));
+                row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                row.setBackground(makeBox("#161618", dp(12)));
                 LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                rLp.bottomMargin = dp(6);
+                rLp.bottomMargin = dp(7);
                 row.setLayoutParams(rLp);
 
                 LinearLayout left = new LinearLayout(this);
@@ -903,15 +942,17 @@ public class MainActivity extends Activity {
                 TextView topLine = new TextView(this);
                 topLine.setText(r);
                 topLine.setTextColor(Color.WHITE);
-                topLine.setTextSize(13f);
+                topLine.setTextSize(13.5f);
                 topLine.setTypeface(Typeface.DEFAULT_BOLD);
                 left.addView(topLine);
 
                 TextView subLine = new TextView(this);
-                String planTxt = plan > 0 ? (" • Plan: " + plan + "m") : "";
-                subLine.setText(d + " " + t + " • Used: " + formatMinSec(act) + planTxt);
-                subLine.setTextColor(Color.parseColor("#A1A1AA"));
+                String when = showOnlyTodayLogs ? t : (d + " • " + t);
+                String planTxt = plan > 0 ? (" / " + plan + "m") : "";
+                subLine.setText(when + "  •  " + formatMinSec(act) + planTxt);
+                subLine.setTextColor(Color.parseColor("#8E8E93"));
                 subLine.setTextSize(11.5f);
+                subLine.setPadding(0, dp(2), 0, 0);
                 left.addView(subLine);
                 row.addView(left);
 
@@ -927,8 +968,8 @@ public class MainActivity extends Activity {
                     badge.setTextColor(Color.parseColor("#FCA5A5"));
                     badge.setBackground(makeBox("#7F1D1D", dp(8)));
                 } else {
-                    badge.setTextColor(Color.parseColor("#D4D4D8"));
-                    badge.setBackground(makeBox("#3F3F46", dp(8)));
+                    badge.setTextColor(Color.parseColor("#A1A1AA"));
+                    badge.setBackground(makeBox("#222226", dp(8)));
                 }
                 row.addView(badge);
 
@@ -944,8 +985,7 @@ public class MainActivity extends Activity {
             int removed = 0;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                String r = o.optString("reason", "");
-                if ("No Reason".equalsIgnoreCase(r.trim())) {
+                if ("No Reason".equalsIgnoreCase(o.optString("reason", "").trim())) {
                     removed++;
                 } else {
                     kept.put(o);
@@ -954,7 +994,7 @@ public class MainActivity extends Activity {
             prefs.edit().putString("session_logs_json", kept.toString()).apply();
             updateTabButtonsStyle();
             renderLogsSection();
-            Toast.makeText(this, removed + " 'No Reason' logs hataye gaye", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, removed + " removed", Toast.LENGTH_SHORT).show();
         } catch (Exception ignored) {}
     }
 
@@ -962,7 +1002,7 @@ public class MainActivity extends Activity {
         try {
             JSONArray arr = new JSONArray(prefs.getString("session_logs_json", "[]"));
             if (arr.length() == 0) {
-                Toast.makeText(this, "Export karne ke liye koi log nahi hai", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "No logs to export", Toast.LENGTH_SHORT).show();
                 return;
             }
             File csvFile = new File(getCacheDir(), "mindful_logs.csv");
@@ -987,21 +1027,20 @@ public class MainActivity extends Activity {
             share.putExtra(Intent.EXTRA_STREAM, csvUri);
             share.putExtra(Intent.EXTRA_SUBJECT, "Mindful Lock Usage Logs");
             share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(share, "Share or Open CSV in Excel"));
+            startActivity(Intent.createChooser(share, "Export CSV"));
         } catch (Exception e) {
-            Toast.makeText(this, "CSV export failed", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Export failed", Toast.LENGTH_SHORT).show();
         }
     }
 
     private void confirmClearLogs() {
         new AlertDialog.Builder(this)
                 .setTitle("Clear All Logs?")
-                .setMessage("Saari purani session history delete ho jayegi.")
+                .setMessage("Saari purani history delete ho jayegi.")
                 .setPositiveButton("Delete", (d, w) -> {
                     prefs.edit().putString("session_logs_json", "[]").apply();
                     updateTabButtonsStyle();
                     renderLogsSection();
-                    Toast.makeText(this, "Logs cleared", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -1023,9 +1062,7 @@ public class MainActivity extends Activity {
                 String tok = prefs.getString("gh_token", "").trim();
                 HttpURLConnection conn = (HttpURLConnection) new URL(RELEASE_API).openConnection();
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                if (!tok.isEmpty()) {
-                    conn.setRequestProperty("Authorization", "Bearer " + tok);
-                }
+                if (!tok.isEmpty()) conn.setRequestProperty("Authorization", "Bearer " + tok);
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(8000);
 
@@ -1035,7 +1072,7 @@ public class MainActivity extends Activity {
                         uiHandler.post(() -> {
                             checkUpdBtn.setEnabled(true);
                             checkUpdBtn.setText("Check for Updates");
-                            Toast.makeText(this, "Abhi koi release available nahi hai (" + code + ")", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "No release found (" + code + ")", Toast.LENGTH_SHORT).show();
                         });
                     }
                     return;
@@ -1049,7 +1086,7 @@ public class MainActivity extends Activity {
 
                 JSONObject rel = new JSONObject(sb.toString());
                 String tag = rel.optString("tag_name", "");
-                String notes = rel.optString("body", "Bug fixes and improvements.").trim();
+                String notes = rel.optString("body", "Improvements").trim();
                 JSONArray assets = rel.optJSONArray("assets");
                 String browserUrl = "";
                 String apiAssetUrl = "";
@@ -1069,11 +1106,10 @@ public class MainActivity extends Activity {
                 uiHandler.post(() -> {
                     checkUpdBtn.setEnabled(true);
                     checkUpdBtn.setText("Check for Updates");
-
                     if (hasNewer && (manual || !tag.equals(ignoredTag))) {
                         showUpdateDialog(tag, notes, fBrowserUrl, fApiAssetUrl);
                     } else if (manual) {
-                        Toast.makeText(this, "App already latest version par hai (v" + BuildConfig.VERSION_NAME + ")", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Already on latest (v" + BuildConfig.VERSION_NAME + ")", Toast.LENGTH_SHORT).show();
                     }
                 });
             } catch (Exception e) {
@@ -1081,7 +1117,7 @@ public class MainActivity extends Activity {
                     uiHandler.post(() -> {
                         checkUpdBtn.setEnabled(true);
                         checkUpdBtn.setText("Check for Updates");
-                        Toast.makeText(this, "Update check failed. Internet check karein.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Check failed", Toast.LENGTH_SHORT).show();
                     });
                 }
             }
@@ -1092,9 +1128,7 @@ public class MainActivity extends Activity {
         try {
             String clean = tag.replaceAll("[^0-9.]", "");
             String[] parts = clean.split("\\.");
-            if (parts.length >= 2) {
-                return 100 + Integer.parseInt(parts[1]);
-            }
+            if (parts.length >= 2) return 100 + Integer.parseInt(parts[1]);
         } catch (Exception ignored) {}
         return 0;
     }
@@ -1104,23 +1138,20 @@ public class MainActivity extends Activity {
                 .setTitle("Update Available (" + tag + ")")
                 .setMessage("Current: v" + BuildConfig.VERSION_NAME + "\n\nWhat's New:\n" + notes)
                 .setPositiveButton("Update Now", (d, w) -> downloadAndInstallApk(browserUrl, apiAssetUrl))
-                .setNegativeButton("Ignore", (d, w) -> {
-                    prefs.edit().putString("ignored_release_tag", tag).apply();
-                    Toast.makeText(this, "Update ignored", Toast.LENGTH_SHORT).show();
-                })
+                .setNegativeButton("Ignore", (d, w) -> prefs.edit().putString("ignored_release_tag", tag).apply())
                 .show();
     }
 
     private void downloadAndInstallApk(String browserUrl, String apiAssetUrl) {
         if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(this, "Pehle 'Allow from this source' ON karein", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Allow 'Install unknown apps' first", Toast.LENGTH_LONG).show();
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + getPackageName())));
             return;
         }
 
         checkUpdBtn.setEnabled(false);
-        checkUpdBtn.setText("Downloading update...");
+        checkUpdBtn.setText("Downloading...");
 
         new Thread(() -> {
             try {
@@ -1173,6 +1204,36 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private LinearLayout makeLabelValRow(String label, String val) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(12), 0, dp(4));
+
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextColor(Color.parseColor("#A1A1AA"));
+        l.setTextSize(12.5f);
+        l.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(l);
+
+        TextView v = new TextView(this);
+        v.setText(val);
+        v.setTextColor(Color.WHITE);
+        v.setTextSize(12.5f);
+        v.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(v);
+        return row;
+    }
+
+    private TextView makeSmallLabel(String txt) {
+        TextView tv = new TextView(this);
+        tv.setText(txt);
+        tv.setTextColor(Color.parseColor("#8E8E93"));
+        tv.setTextSize(11.5f);
+        tv.setPadding(0, dp(10), 0, dp(5));
+        return tv;
+    }
+
     private TextView makeSectionTitle(String txt) {
         TextView tv = new TextView(this);
         tv.setText(txt);
@@ -1186,7 +1247,7 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(14), dp(14), dp(14), dp(14));
-        card.setBackground(makeBox("#18181B", dp(16)));
+        card.setBackground(makeBox("#161618", dp(16)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(12);
