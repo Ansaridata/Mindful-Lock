@@ -22,6 +22,17 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Ensure Persistent Signing Key
+        run: |
+          if [ ! -f signing.jks ]; then
+            keytool -genkeypair -v -keystore signing.jks -storetype PKCS12 -alias mindfullock -keyalg RSA -keysize 2048 -validity 10000 -storepass mindfullock -keypass mindfullock -dname "CN=MindfulLock, OU=App, O=Ansaridata, L=Mumbai, ST=MH, C=IN"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add signing.jks
+            git commit -m "Add persistent signing key [skip ci]"
+            git push
+          fi
+
       - name: Accept Android SDK licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
