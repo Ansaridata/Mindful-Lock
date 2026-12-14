@@ -237,13 +237,36 @@ public class TimerService extends Service {
         int unlocks = today.equals(savedDate) ? prefs.getInt("stat_unlocks", 1) : 1;
         int sec = today.equals(savedDate) ? prefs.getInt("stat_seconds", 0) : 0;
 
-        String reasonToSave = (currentReason == null || currentReason.trim().isEmpty()) ? "No Reason" : currentReason.trim();
+        // Always update overall daily unlock & screen-time counters
+        prefs.edit()
+                .putString("stat_date", today)
+                .putInt("stat_unlocks", unlocks)
+                .putInt("stat_seconds", sec + elapsedSec)
+                .apply();
+
+        // Filter out short / unprompted "No Reason" clutter from detailed logs
+        int minLogSec = prefs.getInt("min_log_sec", 60);
+        boolean skipNoReason = prefs.getBoolean("skip_no_reason_logs", true);
+        boolean hasReason = currentReason != null && !currentReason.trim().isEmpty();
+        boolean hasLimit = plannedMinutes > 0;
+        boolean hitTimeUp = hadTimeUp || timeUpActive;
+
+        if (!hitTimeUp && elapsedSec < minLogSec) {
+            sendBroadcast(new Intent(ACTION_LOG_UPDATED).setPackage(getPackageName()));
+            return;
+        }
+        if (skipNoReason && !hasReason && !hasLimit && !wasSkipped && !hitTimeUp) {
+            sendBroadcast(new Intent(ACTION_LOG_UPDATED).setPackage(getPackageName()));
+            return;
+        }
+
+        String reasonToSave = hasReason ? currentReason.trim() : "No Reason";
         String status;
         if (wasSkipped) {
             status = "Skipped";
-        } else if (hadTimeUp || timeUpActive) {
+        } else if (hitTimeUp) {
             status = extensionUsedThisSession ? "Time Up (+2m)" : "Time Up";
-        } else if (plannedMinutes > 0) {
+        } else if (hasLimit) {
             status = extensionUsedThisSession ? "On Time (+2m)" : "On Time";
         } else {
             status = "No Limit";
@@ -268,9 +291,6 @@ public class TimerService extends Service {
             }
 
             prefs.edit()
-                    .putString("stat_date", today)
-                    .putInt("stat_unlocks", unlocks)
-                    .putInt("stat_seconds", sec + elapsedSec)
                     .putString("session_logs_json", nextArr.toString())
                     .apply();
 
@@ -453,7 +473,6 @@ public class TimerService extends Service {
         card.setBackground(makeRoundedBg("#F518181B", dp(18), "#44FFFFFF"));
         scrollWrapper.addView(card);
 
-        // Section 1: Reason
         TextView rTitle = new TextView(this);
         rTitle.setText("🎯 Phone kis kaam se use karna hai?");
         rTitle.setTextColor(Color.WHITE);
@@ -488,7 +507,6 @@ public class TimerService extends Service {
         reasonInput.setLayoutParams(riLp);
         card.addView(reasonInput);
 
-        // Section 2: Minutes
         TextView tTitle = new TextView(this);
         tTitle.setText("⏱️ Kitne minute use karna hai?");
         tTitle.setTextColor(Color.WHITE);
@@ -561,7 +579,6 @@ public class TimerService extends Service {
         }
         card.addView(presetsRow);
 
-        // Action Row: Mins Input + Start + Skip
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
