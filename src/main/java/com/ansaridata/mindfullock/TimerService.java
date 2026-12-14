@@ -31,8 +31,13 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -42,8 +47,11 @@ import java.util.Locale;
 
 public class TimerService extends Service {
     public static final String ACTION_REFRESH_STYLE = "com.ansaridata.mindfullock.REFRESH_STYLE";
+    public static final String ACTION_LOG_UPDATED = "com.ansaridata.mindfullock.LOG_UPDATED";
     private static final String CHANNEL_ID = "mindful_lock_channel";
     private static final int NOTIF_ID = 101;
+    public static final String DEFAULT_REASONS =
+            "WhatsApp / Call:5, Payment / UPI:3, Office / Work:15, YouTube / Feeds:15, Search / Info:5, Order / Shopping:10, Maps / Travel:10, Timepass:5";
 
     private WindowManager wm;
     private SharedPreferences prefs;
@@ -51,16 +59,32 @@ public class TimerService extends Service {
 
     private TextView bubbleView;
     private WindowManager.LayoutParams bubbleParams;
-    private LinearLayout promptView;
-    private TextView bannerView;
+    private ScrollView promptView;
+    private LinearLayout bannerView;
 
     private boolean sessionActive = false;
     private boolean promptShownThisSession = false;
     private boolean limitActive = false;
     private boolean timeUpActive = false;
+    private boolean hadTimeUp = false;
+    private boolean wasSkipped = false;
+    private boolean extensionUsedThisSession = false;
 
+    private String currentReason = "";
+    private int plannedMinutes = 0;
     private long sessionStartMs = 0L;
+    private long sessionStartWallMs = 0L;
     private long limitEndMs = 0L;
+
+    private static class ReasonOption {
+        final String label;
+        final int defaultMin;
+
+        ReasonOption(String label, int defaultMin) {
+            this.label = label;
+            this.defaultMin = defaultMin;
+        }
+    }
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
@@ -92,11 +116,12 @@ public class TimerService extends Service {
                     return;
                 }
                 int remSec = (int) Math.ceil(remMs / 1000.0);
-                String displayTime = countUpMode ? formatMinSec(elapsedSec) : formatMinSec(remSec);
+                String timePart = countUpMode ? formatMinSec(elapsedSec) : formatMinSec(remSec);
                 boolean nearEnd = remSec <= 30;
-                applyBubbleAppearance(displayTime, nearEnd);
+                applyBubbleAppearance(buildBubbleLabel(timePart), nearEnd);
             } else if (!timeUpActive) {
-                applyBubbleAppearance(formatMinSec(elapsedSec), false);
+                String timePart = formatMinSec(elapsedSec);
+                applyBubbleAppearance(buildBubbleLabel(timePart), false);
                 if (!promptShownThisSession && elapsedSec >= promptDelaySec) {
                     promptShownThisSession = true;
                     showPromptOverlay();
@@ -157,7 +182,8 @@ public class TimerService extends Service {
             if (bubbleView != null && bubbleParams != null) {
                 bubbleParams.x = prefs.getInt("bubble_x", dp(24));
                 bubbleParams.y = prefs.getInt("bubble_y", dp(90));
-                applyBubbleAppearance(bubbleView.getText().toString(), false);
+                int elapsedSec = sessionStartMs > 0 ? (int) ((SystemClock.elapsedRealtime() - sessionStartMs) / 1000L) : 0;
+                applyBubbleAppearance(buildBubbleLabel(formatMinSec(elapsedSec)), false);
                 try { wm.updateViewLayout(bubbleView, bubbleParams); } catch (Exception ignored) {}
             }
             return START_STICKY;
@@ -166,6 +192,18 @@ public class TimerService extends Service {
             startSession();
         }
         return START_STICKY;
+    }
+
+    private String buildBubbleLabel(String timeStr) {
+        boolean showReason = prefs.getBoolean("show_reason_in_bubble", true);
+        if (!showReason || currentReason == null || currentReason.trim().isEmpty()) {
+            return timeStr;
+        }
+        String r = currentReason.trim();
+        if (r.length() > 14) {
+            r = r.substring(0, 13) + "…";
+        }
+        return r + " • " + timeStr;
     }
 
     private boolean isDeviceCurrentlyUnlocked() {
@@ -188,19 +226,56 @@ public class TimerService extends Service {
                 .apply();
     }
 
-    private void recordSessionDuration() {
+    private void recordSessionDurationAndLog() {
         if (sessionStartMs <= 0) return;
-        int elapsedSec = (int) ((SystemClock.elapsedRealtime() - sessionStartMs) / 1000L);
-        if (elapsedSec <= 0) return;
-        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        int elapsedSec = Math.max(1, (int) ((SystemClock.elapsedRealtime() - sessionStartMs) / 1000L));
+
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(sessionStartWallMs));
+        String timeStr = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(sessionStartWallMs));
+
         String savedDate = prefs.getString("stat_date", "");
         int unlocks = today.equals(savedDate) ? prefs.getInt("stat_unlocks", 1) : 1;
         int sec = today.equals(savedDate) ? prefs.getInt("stat_seconds", 0) : 0;
-        prefs.edit()
-                .putString("stat_date", today)
-                .putInt("stat_unlocks", unlocks)
-                .putInt("stat_seconds", sec + elapsedSec)
-                .apply();
+
+        String reasonToSave = (currentReason == null || currentReason.trim().isEmpty()) ? "No Reason" : currentReason.trim();
+        String status;
+        if (wasSkipped) {
+            status = "Skipped";
+        } else if (hadTimeUp || timeUpActive) {
+            status = extensionUsedThisSession ? "Time Up (+2m)" : "Time Up";
+        } else if (plannedMinutes > 0) {
+            status = extensionUsedThisSession ? "On Time (+2m)" : "On Time";
+        } else {
+            status = "No Limit";
+        }
+
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("session_logs_json", "[]"));
+            JSONObject entry = new JSONObject();
+            entry.put("date", today);
+            entry.put("time", timeStr);
+            entry.put("reason", reasonToSave);
+            entry.put("plannedMin", plannedMinutes);
+            entry.put("actualSec", elapsedSec);
+            entry.put("status", status);
+            entry.put("extended", extensionUsedThisSession);
+
+            JSONArray nextArr = new JSONArray();
+            nextArr.put(entry);
+            int limit = Math.min(arr.length(), 499);
+            for (int i = 0; i < limit; i++) {
+                nextArr.put(arr.getJSONObject(i));
+            }
+
+            prefs.edit()
+                    .putString("stat_date", today)
+                    .putInt("stat_unlocks", unlocks)
+                    .putInt("stat_seconds", sec + elapsedSec)
+                    .putString("session_logs_json", nextArr.toString())
+                    .apply();
+
+            sendBroadcast(new Intent(ACTION_LOG_UPDATED).setPackage(getPackageName()));
+        } catch (Exception ignored) {}
     }
 
     private void startSession() {
@@ -208,21 +283,29 @@ public class TimerService extends Service {
         resetSession();
         sessionActive = true;
         sessionStartMs = SystemClock.elapsedRealtime();
+        sessionStartWallMs = System.currentTimeMillis();
         recordTodayUnlock();
         showBubbleOverlay();
-        updateNotification("Session active (Count Up)");
+        updateNotification("Session active");
         handler.post(tickRunnable);
     }
 
     private void resetSession() {
         if (sessionActive) {
-            recordSessionDuration();
+            recordSessionDurationAndLog();
         }
         sessionActive = false;
         sessionStartMs = 0L;
+        sessionStartWallMs = 0L;
         promptShownThisSession = false;
         limitActive = false;
         timeUpActive = false;
+        hadTimeUp = false;
+        wasSkipped = false;
+        extensionUsedThisSession = false;
+        currentReason = "";
+        plannedMinutes = 0;
+
         handler.removeCallbacks(tickRunnable);
         handler.removeCallbacks(homeLoopRunnable);
         removeViewSafe(bubbleView);
@@ -316,6 +399,32 @@ public class TimerService extends Service {
         bubbleView.setBackground(makeRoundedBg(fillHex, radius, "#66FFFFFF"));
     }
 
+    private List<ReasonOption> getReasonOptions() {
+        String raw = prefs.getString("reason_presets", DEFAULT_REASONS);
+        List<ReasonOption> list = new ArrayList<>();
+        for (String part : raw.split(",")) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty()) continue;
+            int colon = trimmed.lastIndexOf(':');
+            if (colon > 0) {
+                String lbl = trimmed.substring(0, colon).trim();
+                int min = 5;
+                try { min = Integer.parseInt(trimmed.substring(colon + 1).trim()); } catch (Exception ignored) {}
+                if (min < 1) min = 1;
+                if (!lbl.isEmpty()) list.add(new ReasonOption(lbl, min));
+            } else {
+                list.add(new ReasonOption(trimmed, 5));
+            }
+        }
+        if (list.isEmpty()) {
+            list.add(new ReasonOption("WhatsApp / Call", 5));
+            list.add(new ReasonOption("Payment / UPI", 3));
+            list.add(new ReasonOption("Office / Work", 15));
+            list.add(new ReasonOption("YouTube / Feeds", 15));
+        }
+        return list;
+    }
+
     private int[] getCustomPresets() {
         String raw = prefs.getString("preset_mins", "2, 5, 10, 15, 30");
         List<Integer> list = new ArrayList<>();
@@ -335,24 +444,103 @@ public class TimerService extends Service {
     private void showPromptOverlay() {
         if (promptView != null || !sessionActive || !Settings.canDrawOverlays(this)) return;
 
+        ScrollView scrollWrapper = new ScrollView(this);
+        scrollWrapper.setFillViewport(true);
+
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(18), dp(16), dp(18), dp(16));
-        card.setBackground(makeRoundedBg("#F218181B", dp(18), "#44FFFFFF"));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setBackground(makeRoundedBg("#F518181B", dp(18), "#44FFFFFF"));
+        scrollWrapper.addView(card);
 
-        TextView title = new TextView(this);
-        title.setText("⏱️ Kitne minute phone use karna hai?");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(15.5f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(title);
+        // Section 1: Reason
+        TextView rTitle = new TextView(this);
+        rTitle.setText("🎯 Phone kis kaam se use karna hai?");
+        rTitle.setTextColor(Color.WHITE);
+        rTitle.setTextSize(15f);
+        rTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(rTitle);
+
+        HorizontalScrollView reasonScroll = new HorizontalScrollView(this);
+        reasonScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rsLp.topMargin = dp(8);
+        reasonScroll.setLayoutParams(rsLp);
+
+        LinearLayout reasonChipsRow = new LinearLayout(this);
+        reasonChipsRow.setOrientation(LinearLayout.HORIZONTAL);
+        reasonScroll.addView(reasonChipsRow);
+        card.addView(reasonScroll);
+
+        EditText reasonInput = new EditText(this);
+        reasonInput.setHint("Ya reason likhein (e.g. Bank OTP, Ticket)...");
+        reasonInput.setHintTextColor(Color.parseColor("#A1A1AA"));
+        reasonInput.setTextColor(Color.WHITE);
+        reasonInput.setTextSize(13.5f);
+        reasonInput.setSingleLine(true);
+        if (!currentReason.isEmpty()) reasonInput.setText(currentReason);
+        reasonInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        reasonInput.setBackground(makeRoundedBg("#27272A", dp(12), "#52525B"));
+        LinearLayout.LayoutParams riLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+        riLp.topMargin = dp(8);
+        reasonInput.setLayoutParams(riLp);
+        card.addView(reasonInput);
+
+        // Section 2: Minutes
+        TextView tTitle = new TextView(this);
+        tTitle.setText("⏱️ Kitne minute use karna hai?");
+        tTitle.setTextColor(Color.WHITE);
+        tTitle.setTextSize(14f);
+        tTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tTitle.setPadding(0, dp(10), 0, 0);
+        card.addView(tTitle);
 
         LinearLayout presetsRow = new LinearLayout(this);
         presetsRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = dp(12);
+        rowLp.topMargin = dp(6);
         presetsRow.setLayoutParams(rowLp);
+
+        EditText minsInput = new EditText(this);
+        minsInput.setHint("Min (e.g. 5)");
+        minsInput.setHintTextColor(Color.parseColor("#A1A1AA"));
+        minsInput.setTextColor(Color.WHITE);
+        minsInput.setTextSize(14f);
+        minsInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        if (plannedMinutes > 0) minsInput.setText(String.valueOf(plannedMinutes));
+        minsInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        minsInput.setBackground(makeRoundedBg("#27272A", dp(12), "#52525B"));
+
+        List<ReasonOption> reasons = getReasonOptions();
+        final List<Button> rBtnList = new ArrayList<>();
+        for (ReasonOption opt : reasons) {
+            Button rb = new Button(this);
+            rb.setText(opt.label + " • " + opt.defaultMin + "m");
+            rb.setTextColor(Color.WHITE);
+            rb.setTextSize(12f);
+            rb.setAllCaps(false);
+            rb.setPadding(dp(11), dp(4), dp(11), dp(4));
+            rb.setBackground(makeRoundedBg("#27272A", dp(14), "#3F3F46"));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
+            rlp.setMarginEnd(dp(6));
+            rb.setLayoutParams(rlp);
+            rb.setOnClickListener(v -> {
+                reasonInput.setText(opt.label);
+                minsInput.setText(String.valueOf(opt.defaultMin));
+                for (Button b : rBtnList) {
+                    b.setTextColor(Color.WHITE);
+                    b.setBackground(makeRoundedBg("#27272A", dp(14), "#3F3F46"));
+                }
+                rb.setTextColor(Color.BLACK);
+                rb.setBackground(makeRoundedBg("#FFFFFF", dp(14), null));
+            });
+            rBtnList.add(rb);
+            reasonChipsRow.addView(rb);
+        }
 
         for (int min : getCustomPresets()) {
             Button chip = new Button(this);
@@ -362,33 +550,29 @@ public class TimerService extends Service {
             chip.setAllCaps(false);
             chip.setPadding(0, dp(4), 0, dp(4));
             chip.setBackground(makeRoundedBg("#27272A", dp(12), "#3F3F46"));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             clp.setMargins(dp(3), 0, dp(3), 0);
             chip.setLayoutParams(clp);
-            chip.setOnClickListener(v -> startLimitMinutes(min));
+            chip.setOnClickListener(v -> {
+                String rTxt = reasonInput.getText().toString().trim();
+                startLimitSession(rTxt, min);
+            });
             presetsRow.addView(chip);
         }
         card.addView(presetsRow);
 
+        // Action Row: Mins Input + Start + Skip
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams inRowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        inRowLp.topMargin = dp(10);
+        inRowLp.topMargin = dp(8);
         inputRow.setLayoutParams(inRowLp);
 
-        EditText input = new EditText(this);
-        input.setHint("Minutes (e.g. 7)");
-        input.setHintTextColor(Color.parseColor("#A1A1AA"));
-        input.setTextColor(Color.WHITE);
-        input.setTextSize(14f);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setPadding(dp(12), dp(8), dp(12), dp(8));
-        input.setBackground(makeRoundedBg("#27272A", dp(12), "#52525B"));
-        LinearLayout.LayoutParams inpLp = new LinearLayout.LayoutParams(0, dp(42), 1.3f);
-        input.setLayoutParams(inpLp);
-        inputRow.addView(input);
+        LinearLayout.LayoutParams inpLp = new LinearLayout.LayoutParams(0, dp(42), 1.25f);
+        minsInput.setLayoutParams(inpLp);
+        inputRow.addView(minsInput);
 
         Button startBtn = new Button(this);
         startBtn.setText("Start");
@@ -397,15 +581,16 @@ public class TimerService extends Service {
         startBtn.setTypeface(Typeface.DEFAULT_BOLD);
         startBtn.setAllCaps(false);
         startBtn.setBackground(makeRoundedBg("#E11D48", dp(12), null));
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, dp(42), 0.85f);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, dp(42), 0.9f);
         stLp.setMarginStart(dp(6));
         startBtn.setLayoutParams(stLp);
         startBtn.setOnClickListener(v -> {
-            String raw = input.getText().toString().trim();
+            String rTxt = reasonInput.getText().toString().trim();
+            String raw = minsInput.getText().toString().trim();
             int mins = 5;
             try { mins = Integer.parseInt(raw); } catch (Exception ignored) {}
             if (mins < 1) mins = 1;
-            startLimitMinutes(mins);
+            startLimitSession(rTxt, mins);
         });
         inputRow.addView(startBtn);
 
@@ -419,13 +604,18 @@ public class TimerService extends Service {
         skLp.setMarginStart(dp(6));
         skipBtn.setLayoutParams(skLp);
         skipBtn.setOnClickListener(v -> {
+            String rTxt = reasonInput.getText().toString().trim();
+            if (!rTxt.isEmpty()) currentReason = rTxt;
+            wasSkipped = true;
             removeViewSafe(promptView);
             promptView = null;
+            int elapsedSec = sessionStartMs > 0 ? (int) ((SystemClock.elapsedRealtime() - sessionStartMs) / 1000L) : 0;
+            applyBubbleAppearance(buildBubbleLabel(formatMinSec(elapsedSec)), false);
         });
         inputRow.addView(skipBtn);
 
         card.addView(inputRow);
-        promptView = card;
+        promptView = scrollWrapper;
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -435,27 +625,34 @@ public class TimerService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         lp.dimAmount = 0.45f;
-        lp.gravity = Gravity.CENTER;
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         lp.x = 0;
-        lp.y = -dp(40);
+        lp.y = dp(42);
 
         try {
             wm.addView(promptView, lp);
         } catch (Exception ignored) {}
     }
 
-    private void startLimitMinutes(int minutes) {
+    private void startLimitSession(String reason, int minutes) {
         removeViewSafe(promptView);
         promptView = null;
+        currentReason = (reason == null || reason.trim().isEmpty()) ? "General" : reason.trim();
+        plannedMinutes = minutes;
+        wasSkipped = false;
         limitActive = true;
         timeUpActive = false;
         limitEndMs = SystemClock.elapsedRealtime() + (minutes * 60_000L);
-        updateNotification("Limit set: +" + minutes + " min (Count Up)");
+
+        int elapsedSec = sessionStartMs > 0 ? (int) ((SystemClock.elapsedRealtime() - sessionStartMs) / 1000L) : 0;
+        applyBubbleAppearance(buildBubbleLabel(formatMinSec(elapsedSec)), false);
+        updateNotification(currentReason + " • Limit " + minutes + "m");
     }
 
     private void triggerTimeUp() {
         limitActive = false;
         timeUpActive = true;
+        hadTimeUp = true;
         removeViewSafe(promptView);
         promptView = null;
         removeViewSafe(bubbleView);
@@ -470,14 +667,40 @@ public class TimerService extends Service {
     private void showTimeUpBanner() {
         if (bannerView != null || !Settings.canDrawOverlays(this)) return;
 
-        bannerView = new TextView(this);
-        bannerView.setText("🛑 TIME UP! Phone Lock Karein");
-        bannerView.setTextColor(Color.WHITE);
-        bannerView.setTextSize(16f);
-        bannerView.setTypeface(Typeface.DEFAULT_BOLD);
-        bannerView.setGravity(Gravity.CENTER);
-        bannerView.setPadding(dp(18), dp(14), dp(18), dp(14));
-        bannerView.setBackground(makeRoundedBg("#DC2626", dp(16), "#FFFFFF"));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        row.setBackground(makeRoundedBg("#DC2626", dp(16), "#FFFFFF"));
+
+        TextView msg = new TextView(this);
+        String reasonPrefix = (!currentReason.isEmpty() && !"General".equals(currentReason))
+                ? "[" + currentReason + "] " : "";
+        msg.setText("🛑 " + reasonPrefix + "TIME UP! Lock Karein");
+        msg.setTextColor(Color.WHITE);
+        msg.setTextSize(14.5f);
+        msg.setTypeface(Typeface.DEFAULT_BOLD);
+        msg.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(msg);
+
+        if (!extensionUsedThisSession) {
+            Button extBtn = new Button(this);
+            extBtn.setText("+2m");
+            extBtn.setTextColor(Color.BLACK);
+            extBtn.setTextSize(12.5f);
+            extBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            extBtn.setAllCaps(false);
+            extBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+            extBtn.setBackground(makeRoundedBg("#FFFFFF", dp(12), null));
+            LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
+            eLp.setMarginStart(dp(8));
+            extBtn.setLayoutParams(eLp);
+            extBtn.setOnClickListener(v -> grantTwoMinuteExtension());
+            row.addView(extBtn);
+        }
+
+        bannerView = row;
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -487,11 +710,27 @@ public class TimerService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        lp.y = dp(70);
+        lp.y = dp(64);
 
         try {
             wm.addView(bannerView, lp);
         } catch (Exception ignored) {}
+    }
+
+    private void grantTwoMinuteExtension() {
+        if (extensionUsedThisSession || !sessionActive) return;
+        extensionUsedThisSession = true;
+        timeUpActive = false;
+        limitActive = true;
+        plannedMinutes += 2;
+        limitEndMs = SystemClock.elapsedRealtime() + 120_000L;
+
+        handler.removeCallbacks(homeLoopRunnable);
+        removeViewSafe(bannerView);
+        bannerView = null;
+        showBubbleOverlay();
+        updateNotification(currentReason + " • +2m Extra");
+        handler.post(tickRunnable);
     }
 
     private void vibrateAlert() {
