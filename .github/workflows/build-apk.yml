@@ -1,13 +1,20 @@
 name: Build MindfulLock APK
 
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -18,13 +25,30 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
+      - name: Prepare Version & Changelog
+        id: meta
+        run: |
+          V_CODE=$((100 + GITHUB_RUN_NUMBER))
+          V_NAME="1.${GITHUB_RUN_NUMBER}"
+          echo "v_code=$V_CODE" >> $GITHUB_OUTPUT
+          echo "v_name=$V_NAME" >> $GITHUB_OUTPUT
+          git log -n 3 --pretty=format:"• %s" > release_notes.txt
+
       - name: Build APK
         run: |
           gradle wrapper --gradle-version 8.9
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug -PvCode=${{ steps.meta.outputs.v_code }} -PvName=${{ steps.meta.outputs.v_name }}
           cp build/outputs/apk/debug/*.apk ./MindfulLock.apk
 
-      - name: Upload MindfulLock.apk
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.v_name }}
+          name: Mindful Lock v${{ steps.meta.outputs.v_name }}
+          body_path: release_notes.txt
+          files: MindfulLock.apk
+
+      - name: Upload MindfulLock.apk Artifact
         uses: actions/upload-artifact@v4
         with:
           name: MindfulLock-APK
